@@ -2107,6 +2107,7 @@ export class SessionManager {
       removeThreads: (sessionIds) => this.removeThreads(sessionIds),
       refuseHeld: (agentId, acpSessionId, configDir) =>
         this.refuseHeld(agentId, acpSessionId, configDir),
+      syncLiveOutside: (sessionId) => this.syncLiveOutside(sessionId),
     })
     this.runningTurns = new RunningTurns({
       live: this.live,
@@ -23193,19 +23194,34 @@ export class SessionManager {
 
   /** Whether a harness uses tail-baseline comparison (no per-line entrypoint stamp). */
   private usesTailBaseline(harness: HarnessId): boolean {
-    return harness === 'pi' || harness === 'codex'
+    return harness === 'pi' || harness === 'codex' || harness === 'antigravity'
   }
 
-  /** Whether a program outside Kettu may share the session: a user's Claude Code, Codex, or Pi session. */
+  /** Whether a program outside Kettu may share the session: a user's Claude Code, Codex, Pi, or Antigravity session. */
   private sharedOutside(record: SessionRecord): boolean {
     const harness = harnessOf(record.agentId)
     return (
       this.deps.outside !== undefined &&
-      (harness === 'claude-code' || harness === 'codex' || harness === 'pi') &&
+      (harness === 'claude-code' ||
+        harness === 'codex' ||
+        harness === 'pi' ||
+        harness === 'antigravity') &&
       record.origin === 'user' &&
       record.acpSessionId !== '' &&
       this.deps.agents.has(record.agentId)
     )
+  }
+
+  /** Config directory passed to `outside.tail`, falling back to `importInfo.sourceConfigDir` for imported Antigravity sessions. */
+  private outsideConfigDir(record: SessionRecord): string | null {
+    if (record.configDir) return record.configDir
+    if (
+      harnessOf(record.agentId) === 'antigravity' &&
+      record.importInfo?.sourceHarness === 'antigravity'
+    ) {
+      return record.importInfo.sourceConfigDir ?? null
+    }
+    return null
   }
 
   /** Whether a program outside Kettu has the session open, such as a terminal. */
@@ -23223,7 +23239,12 @@ export class SessionManager {
     const pendingNote = this.notingTail.get(record.id)
     if (pendingNote) await pendingNote.catch(() => {})
     const tail = await this.deps
-      .outside!.tail(record.agentId, workDir(record), record.acpSessionId, record.configDir ?? null)
+      .outside!.tail(
+        record.agentId,
+        workDir(record),
+        record.acpSessionId,
+        this.outsideConfigDir(record),
+      )
       .catch(() => null)
     if (!tail?.outside) return false
     if (this.usesTailBaseline(harnessOf(record.agentId))) {
@@ -23269,7 +23290,7 @@ export class SessionManager {
           record.agentId,
           workDir(record),
           record.acpSessionId,
-          record.configDir ?? null,
+          this.outsideConfigDir(record),
         )
         .catch(() => null)
       if (!tail?.outside || tail.uuid === record.outsideTail) return

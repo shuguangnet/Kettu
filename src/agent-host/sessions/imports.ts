@@ -81,6 +81,7 @@ export interface SessionImportsHost {
   syncUpstreamArchive(items: readonly SessionRecord[], archive: boolean): Promise<void>
   removeThreads(sessionIds: string[]): void
   refuseHeld(agentId: AgentId, acpSessionId: string, configDir: string | null): Promise<void>
+  syncLiveOutside?: (sessionId: string) => Promise<unknown>
 }
 
 /** Bringing in sessions that other apps on this computer hold. */
@@ -862,6 +863,14 @@ export class SessionImports {
         this.host.saveIndex(existing.id)
         this.host.writeIndexNow()
         this.host.touch(existing.id)
+      }
+      if (this.host.syncLiveOutside) {
+        await this.host.syncLiveOutside(existing.id).catch((error) => {
+          this.host.deps.diagnostics.log(
+            'warn',
+            `Could not sync existing imported session ${existing.id}: ${(error as Error).message}`,
+          )
+        })
       }
       return this.host.summary(existing.id)
     }
