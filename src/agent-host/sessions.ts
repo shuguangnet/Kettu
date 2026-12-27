@@ -14241,23 +14241,25 @@ export class SessionManager {
     return [...ids]
   }
 
-  /** Shown sessions whose harness supports live external-holder polling (Claude Code). */
+  /** Shown sessions whose harness supports live external polling (Claude Code holders or Antigravity tail). */
   private heldPollableShown(): string[] {
     return this.sharedShown().filter((id) => {
       const record = this.records.get(id)
-      return record !== undefined && harnessOf(record.agentId) === 'claude-code'
+      if (!record) return false
+      const harness = harnessOf(record.agentId)
+      return harness === 'claude-code' || harness === 'antigravity'
     })
   }
 
-  /** Whether any focused port currently shows a session that needs periodic holder polling. */
+  /** Whether any focused port currently shows a session that needs periodic external polling. */
   private hasFocusedHeldPollableShown(): boolean {
     for (const [portId, shown] of this.shown) {
       if (this.unfocusedPorts.has(portId)) continue
       for (const id of shown) {
         const record = this.records.get(id)
-        if (record && this.sharedOutside(record) && harnessOf(record.agentId) === 'claude-code') {
-          return true
-        }
+        if (!record || !this.sharedOutside(record)) continue
+        const harness = harnessOf(record.agentId)
+        if (harness === 'claude-code' || harness === 'antigravity') return true
       }
     }
     return false
@@ -14347,7 +14349,8 @@ export class SessionManager {
     }
     if (holding) return
     if (live && held) this.update(live, { heldOutside: false })
-    if (!entered && !held) return
+    const pollTail = harnessOf(record.agentId) === 'antigravity'
+    if (!entered && !held && !pollTail) return
     if (live && (live.turn || live.agentTurn)) return
     if (!(await this.writtenOutside(record))) return
     await this.syncLiveOutside(sessionId)
@@ -27436,7 +27439,8 @@ export class SessionManager {
             ?.catch(() => {})
         }
       }
-      if (this.usesTailBaseline(harnessOf(live.record.agentId))) {
+      const harness = harnessOf(live.record.agentId)
+      if (this.usesTailBaseline(harness) && harness !== 'antigravity') {
         await this.noteOutsideTail(live.record)
       }
     } finally {
@@ -44471,10 +44475,14 @@ export class SessionManager {
     if (kept) {
       // Refresh the JSONL tail baseline after closing a connected Codex/Pi session so Kettu's own
       // writes are never mistaken for external appends, unless closing to resync outside writes.
+      // Antigravity allows concurrent external writers (e.g. herdr), so idle close must not stamp
+      // un-replayed external transcript steps into outsideTail.
+      const closeHarness = harnessOf(live.record.agentId)
       if (
         !options?.preserveOutsideTail &&
         connection !== null &&
-        this.usesTailBaseline(harnessOf(live.record.agentId))
+        this.usesTailBaseline(closeHarness) &&
+        closeHarness !== 'antigravity'
       ) {
         await this.noteOutsideTail(live.record)
       }

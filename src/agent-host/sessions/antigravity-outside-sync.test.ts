@@ -501,4 +501,65 @@ describe('Antigravity external session sync', () => {
     expect(agy.loadCalls).toHaveLength(2)
     expect(snap.entries.map((e) => e.id)).toEqual(['u-1', 'a-1', 'u-2', 'a-2'])
   })
+
+  it('does not swallow external Antigravity writes written before idle close', async () => {
+    const { store } = createMemoryThreadStore()
+    let entries = makeTurnEntries(1, 'Turn 1', 'Reply 1')
+    const agy = createFakeAgyConnection(repo, () => entries)
+    const { sessions } = buildManager({ connection: agy.connection, threads: store })
+    await sessions.load()
+
+    const imported = await sessions.importSession({
+      agentId: 'antigravity',
+      projectPath: repo,
+      acpSessionId: AGY_SESSION_ID,
+    })
+    await sessions.open(imported.id)
+    expect(agy.loadCalls).toHaveLength(1)
+
+    // External writer appends turn 2 while the Kettu handle is live and idle.
+    await appendFile(
+      transcriptFile,
+      `${JSON.stringify({ step_index: 3, type: 'PLANNER_RESPONSE', content: 'Reply 2' })}\n`,
+      'utf8',
+    )
+    entries = [...entries, ...makeTurnEntries(2, 'Turn 2', 'Reply 2')]
+
+    // Closing the idle handle must NOT advance outsideTail over the un-replayed step.
+    await sessions.close(imported.id)
+
+    const reopened = await sessions.open(imported.id)
+    expect(agy.loadCalls).toHaveLength(2)
+    expect(reopened.entries.map((e) => e.id)).toEqual(['u-1', 'a-1', 'u-2', 'a-2'])
+  })
+
+  it('polls visible Antigravity sessions and replays external writes without reopening', async () => {
+    const { store } = createMemoryThreadStore()
+    let entries = makeTurnEntries(1, 'Turn 1', 'Reply 1')
+    const agy = createFakeAgyConnection(repo, () => entries)
+    const { sessions } = buildManager({ connection: agy.connection, threads: store })
+    await sessions.load()
+
+    const imported = await sessions.importSession({
+      agentId: 'antigravity',
+      projectPath: repo,
+      acpSessionId: AGY_SESSION_ID,
+    })
+    await sessions.open(imported.id)
+    sessions.show([imported.id], 'port-test', true, [imported.id])
+    expect(agy.loadCalls).toHaveLength(1)
+
+    // External writer appends turn 2 while the session remains shown in Kettu.
+    await appendFile(
+      transcriptFile,
+      `${JSON.stringify({ step_index: 3, type: 'PLANNER_RESPONSE', content: 'Reply 2' })}\n`,
+      'utf8',
+    )
+    entries = [...entries, ...makeTurnEntries(2, 'Turn 2', 'Reply 2')]
+
+    await new Promise((resolve) => setTimeout(resolve, 3_400))
+    const snap = await sessions.snapshot(imported.id)
+    expect(agy.loadCalls).toHaveLength(2)
+    expect(snap.entries.map((e) => e.id)).toEqual(['u-1', 'a-1', 'u-2', 'a-2'])
+  }, 10_000)
 })
